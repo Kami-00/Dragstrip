@@ -26,7 +26,7 @@ ESP32, 3D-Druck, eigene Platinen, Verbindung aller Geräte über normale LAN-Kab
 
 | Gerät | Aufgabe |
 |---|---|
-| **Startbox** | Ampel, Freigabe pro Spur (Servo), Start-Taster, Spieler-Taster, Webseite, Drucker, Bus-Master |
+| **Startbox** | Ampel, Freigabe pro Spur (Servo), eine Start-Lichtschranke pro Spur, Start-Taster, Spieler-Taster, Webseite, Drucker, Bus-Master |
 | **Ziel A – Mittelsteg** | Für orange Einzelbahnen: Sensorblock im Spalt zwischen zwei Bahnen, Display-Front darüber. 2 Spuren pro Ziel, für 4/6 Spuren 2–3 Ziele |
 | **Ziel B – Portal** | Für breite Mehrspurbahnen ohne Spalt: Brücke über die Bahn, verschiebbare Sensor-Finger auf den Trennstegen, Displays oben. Bis 6 Spuren |
 | **Zwischenstation** | Sensoren für Zwischenzeiten (Time Slip), wird einfach ins Kabel eingeschleift |
@@ -48,7 +48,7 @@ Nur die Startbox hat WLAN. Zwischen den Geräten gibt es **keinen Funk**.
 
 ### Prinzip
 
-- **Timing nur über GO:** Jedes Gerät misst seine Sensorereignisse selbst in µs ab der GO-Flanke.
+- **GO als Zeitnullpunkt:** Jedes Gerät erfasst seine Sensorereignisse lokal in µs. Die Startbox schaltet die Start-Lichtschranken schon vor dem Countdown scharf und speichert auch Ereignisse vor GO. Zeiten vor GO sind negativ.
 - **RS485 nur für Daten:** Nach dem Lauf fragt die Startbox (Master) jedes Gerät der Reihe nach ab („Station 3, deine Zeiten?“). Keine Kollisionen, Daten sind nicht zeitkritisch.
 - **Adressen per 4-fach-DIP-Schalter:**
   - 0 = Startbox
@@ -60,12 +60,13 @@ Nur die Startbox hat WLAN. Zwischen den Geräten gibt es **keinen Funk**.
 
 ### Freigabe pro Spur und Wertung
 
-- Die Startbox misst selbst, wann jede Spur freigegeben wurde (relativ zu GO) und meldet das per RS485.
-- Daraus:
-  - **Reaktionszeit** = Freigabe − Grün (2-Spieler-Modus)
-  - **Frühstart** = Freigabe vor Grün → rote Lampe, disqualifiziert
-  - **ET (Endzeit)** = Ziel − Freigabe
-  - **Sieger** = wer zuerst im Ziel ist (ab Grün, wie beim echten Dragrennen)
+- Die Startbox speichert je Spur den Freigabebefehl an den Servo und die erste Unterbrechung der Start-Lichtschranke als zwei Zeitpunkte. Die Lichtschranke markiert die Abfahrt, sobald das Auto den Strahl erreicht.
+- **Reaktionszeit** = Abfahrt − Grün. Im 2-Spieler-Modus zählt damit der gemessene Start des Autos.
+- **Frühstart** = Abfahrt vor Grün → rote Lampe, Spur disqualifiziert.
+- **ET (Endzeit)** = Ziel − Abfahrt. Zwischenzeiten laufen ebenfalls ab Abfahrt.
+- **Sieger** = erstes gültig gestartetes Auto im Ziel, gemessen ab Grün.
+- **Gemessene Startverzögerung** = Abfahrt − Freigabebefehl. Die Startbox kann diesen Wert für den Mechaniktest anzeigen.
+- Eine bereits beim Scharfschalten blockierte Lichtschranke verhindert den Start und meldet die betroffene Spur. Fehlt bei einem Zieleinlauf das Startsignal, wird die Spur mit Messfehler geführt und erhält keine ET oder Platzierung.
 
 ## WLAN und Webseite (nur Startbox)
 
@@ -108,11 +109,12 @@ Zwischenstationen werden im gleichen Verhältnis zur Bahnlänge platziert wie au
 
 ## Sensoren
 
-- **Seitlich messend**, Reflex-Prinzip, keine Gegenseite, nichts an der Bahn verändert
-- Sensoren schauen **von der Mitte nach außen** (Mittelsteg) bzw. vom Trennsteg in die Spur (Portal-Finger) → jeder Sensor sieht nur seine Spur, kein Übersprechen
+- **Start:** Eine IR-Durchlichtschranke pro Spur mit Sender und Empfänger an den Seiten der Rampe. Der Strahl liegt unmittelbar vor der Fahrzeugfront in der Halteposition und außerhalb der Bewegungsbahn der Klappe bzw. Halte-Pins. Die Halter sitzen seitlich am Druckteil. Position und Höhe werden mit verschiedenen Autos getestet.
+- **Ziel und Zwischenstation:** Seitlich messende Reflexsensoren, ohne Gegenstück und ohne Änderung der Bahn.
+- Die Reflexsensoren schauen **von der Mitte nach außen** (Mittelsteg) bzw. vom Trennsteg in die Spur (Portal-Finger) → jeder Sensor sieht nur seine Spur, kein Übersprechen
 - Sensorgehäuse darf **nicht über die Fahrfläche ragen** (sonst springen die Autos)
 - Pro Spur 2 Sensoren im Abstand von 50 mm am Ziel (Zeit + Geschwindigkeit), 1 Sensor an Zwischenstationen
-- Zwei Varianten der Sensor-Platine mit **identischem Stecker** (5V, GND, OUT1, OUT2, Open-Collector):
+- Zwei Varianten der Reflexsensor-Platine mit **identischem Stecker** (5V, GND, OUT1, OUT2, Open-Collector):
   - **Indoor:** ITR8307 / TCRT5000 + LM393-Komparator + Trimmer (günstig, stört bei Sonnenlicht)
   - **Outdoor:** TSSP4038 + IR-LED, 38 kHz moduliert per 555 auf der Platine (unempfindlich gegen Fremdlicht)
 - Firmware sperrt jeden Sensor nach einem Ereignis ~100 ms (gegen Doppelauslösung an Fenstern o. ä.)
@@ -126,18 +128,19 @@ Zwischenstationen werden im gleichen Verhältnis zur Bahnlänge platziert wie au
   - **Halte-Pins:** flache Bauweise (Mechanik noch offen)
 - Schräge Startrampe mit Führungsrippen, Verbinderlasche zur Bahn am Ende
 - Ampel aus WS2812-LEDs (1 GPIO), Servowinkel als Konstanten in der Firmware
-- Klappe braucht ~50–100 ms nach GO bis offen → als fester Offset abziehbar
+- Geschätzte Öffnungsdauer der Klappe nach dem Freigabebefehl: ~50-100 ms. Die Zeitnahme nutzt die gemessene Abfahrt pro Spur.
 
 ## Platinen (4 Designs)
 
 | Platine | Inhalt | Verwendung |
 |---|---|---|
 | **Basis** | ESP32-S3-MINI-1, 2× RJ45, RS485-Transceiver (SP3485), 3,3-V-Regler, DIP-Adresse, Abschluss-Jumper, USB-C, Stecker für Sensoren / Displays / Servos / Ampel / Taster / Drucker | Startbox, Ziel A, Ziel B, Zwischenstation |
-| **Sensor** | 2 Sensoren + Komparator, Indoor- oder Outdoor-Variante | alle Sensorpositionen, klein genug für Portal-Finger |
+| **Sensor** | 2 Reflexsensoren + Komparator, Indoor- oder Outdoor-Variante | Ziel und Zwischenstation, klein genug für Portal-Finger |
 | **Display 2-spurig** | 4× 7-Segment 0,56″ 4-stellig + 4× TM1637 (SMD); pro Spur oben Zeit, darunter Geschwindigkeit | Ziel A: 1×, Portal: 1–3× |
 | **Freigabe** | evtl. keine Platine nötig (nur Servostecker) | Startbox |
 
 - Ein ESP-Typ, **eine Firmware** für alle Geräte; Rolle über DIP-Adresse
+- Die Basis-Platine reserviert in der Startbox je Spur einen Eingang für die Start-Lichtschranke (bis zu 6).
 - ESP32-S3 statt C3, weil das Portal für 6 Spuren ~26 GPIOs braucht
 - SMD-Teile von JLCPCB bestücken lassen; von Hand nur RJ45, Sensoren, Stiftleisten
 
@@ -145,8 +148,8 @@ Zwischenstationen werden im gleichen Verhältnis zur Bahnlänge platziert wie au
 
 | Paket | Inhalt |
 |---|---|
-| **Grundpaket** | Startbox mit 2 Freigabe-Modulen + Ziel (A oder B) |
-| + weitere Spur | Freigabe-Modul; Ziel A: je 2 Spuren ein weiteres Ziel; Portal: Sensor-Finger + Display |
+| **Grundpaket** | Startbox mit 2 Freigabe-Modulen und 2 Start-Lichtschranken + Ziel (A oder B) |
+| + weitere Spur | Freigabe-Modul + Start-Lichtschranke; Ziel A: je 2 Spuren ein weiteres Ziel; Portal: Sensor-Finger + Display |
 | + Zwischenstation | Basis-Platine + Sensoren + Gehäuse |
 | + Spieler-Taster | 2 Taster mit Kabel, 3,5-mm-Klinke |
 | + Outdoor-Sensoren | Sensor-Platinen in TSSP-Variante |
@@ -170,7 +173,7 @@ LAN-Kabel in passender Länge besorgt man selbst.
 ## Fahrplan
 
 1. **Steckbrett-Test:** Musterteile bestellen, Bahn vermessen, prüfen ob seitliche Reflexsensoren alle Autos zuverlässig erkennen (größtes Risiko)
-2. **Startrampe drucken:** Klappe, Winkel, Übergang zur Bahn einstellen
+2. **Startrampe drucken:** Klappe, Winkel und Übergang zur Bahn einstellen. Start-Lichtschranken mit verschiedenen Autos prüfen und Abfahrt vor und nach Grün testen.
 3. **Platinen (KiCad) + Firmware**
 4. **2 Prototypen** bei JLCPCB (je 5 Platinen, bestückt), komplett testen inkl. 4 Spuren und Zwischenstationen
 5. **Serie** (8 Anlagen)
